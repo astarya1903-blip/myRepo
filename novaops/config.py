@@ -31,6 +31,8 @@ WORKFLOWS_DIR = DATA_ROOT / "workflows"
 # Milestone 4 requires a pending approval to survive a process restart.
 DB_PATH = _path("NOVAOPS_DB_PATH", "var/novaops.sqlite")
 INDEX_DIR = _path("NOVAOPS_INDEX_DIR", "var/index")
+# LangGraph checkpoints (AsyncSqliteSaver). A file, so a paused approval outlives the process.
+CHECKPOINT_PATH = _path("NOVAOPS_CHECKPOINT_PATH", "var/checkpoints.sqlite")
 
 # The dataset's as_of_date is 2026-07-02; the spec pins every case to the day before so
 # "currently blocked", start dates and renewal windows evaluate the same way every run.

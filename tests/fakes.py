@@ -36,10 +36,12 @@ class FakeEmbedder:
 
 # --- model and tool fakes (from the Lesson 12 test suite) -------------------------------
 
+import uuid  # noqa: E402
 from typing import Any  # noqa: E402
 
 from botocore.exceptions import ClientError  # noqa: E402
 from langchain_core.messages import AIMessage  # noqa: E402
+from langchain_core.tools import BaseTool  # noqa: E402
 
 
 def client_error(code: str, message: str = "simulated") -> ClientError:
@@ -121,7 +123,13 @@ class ScriptedModel:
         self.seen.append(list(messages))
         index = min(self.calls, len(self.messages) - 1)
         self.calls += 1
-        return self.messages[index]
+        # Fresh ids every call: add_messages dedupes by id, and a real model never repeats one.
+        template = self.messages[index]
+        return AIMessage(
+            content=template.content,
+            tool_calls=[{**c, "id": f"{c['id']}_{self.calls}"} for c in (template.tool_calls or [])],
+            id=f"scripted_{uuid.uuid4().hex[:8]}_{self.calls}",
+        )
 
     def bind_tools(self, tools):
         self.bound.append(sorted(getattr(t, "name", str(t)) for t in tools))
@@ -138,18 +146,23 @@ def tool_call(name: str, args: dict | None = None, call_id: str = "call_1") -> A
     )
 
 
-class FakeTool:
-    """One MCP-style tool. Give it a `result`, or a `raises` to blow up with."""
+class FakeTool(BaseTool):
+    """One MCP-style async tool. Give it a `result`, or a `raises` to blow up with. Records calls."""
+
+    name: str
+    description: str = "fake tool"
+    result: Any = "ok"
+    raises: Any = None
+    calls: list = []
 
     def __init__(self, name: str, result: Any = "ok", raises: BaseException | None = None):
-        self.name = name
-        self.description = f"fake {name}"
-        self.result = result
-        self.raises = raises
-        self.calls: list[dict] = []
+        super().__init__(name=name, description=f"fake {name}", result=result, raises=raises, calls=[])
 
-    async def ainvoke(self, args: dict, *_a, **_kw):
-        self.calls.append(args)
+    def _run(self, **kwargs):  # pragma: no cover - ToolNode calls the async path
+        raise NotImplementedError("async only")
+
+    async def _arun(self, **kwargs):
+        self.calls.append(kwargs)
         if self.raises is not None:
             raise self.raises
         return self.result
