@@ -6,8 +6,12 @@ Three callers, three entry points:
   embed_texts()  -> Titan v2 embeddings for ingest and retrieval
 
 Nothing else may construct a bedrock-runtime client or a ChatBedrockConverse;
-tests/test_single_seam.py enforces that. Retry policy (tenacity, Lesson 12) is added
-here in Milestone 2 so the whole repo inherits it.
+tests/test_single_seam.py enforces that.
+
+Retry and repair live here too (Lesson 12), so every caller inherits one policy:
+  should_retry()        the single predicate tenacity reads
+  call_with_retry()     model.ainvoke under that policy
+  parse_with_repair()   structured output, repaired exactly once, then a named failure
 """
 
 from __future__ import annotations
@@ -16,9 +20,93 @@ import functools
 import json
 
 import boto3
+from botocore.exceptions import ClientError
 from langchain_aws import ChatBedrockConverse
+from langchain_core.messages import HumanMessage
+from pydantic import BaseModel
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from novaops import config
+
+# --- retry policy -------------------------------------------------------------------------
+# Each of these means "the service was momentarily unable". Anything else (AccessDenied,
+# Validation, UnrecognizedClient, or a code we have never seen) returns the identical error
+# on every attempt, so retrying only burns the backoff ladder and deepens a real outage.
+# Unknown codes therefore fail closed.
+TRANSIENT_CODES = {
+    "ThrottlingException",
+    "ServiceUnavailableException",
+    "InternalServerException",
+    "ModelTimeoutException",
+}
+MAX_ATTEMPTS = 4
+
+
+def should_retry(exc: BaseException) -> bool:
+    """The one place retry policy lives; the tenacity decorators read only this."""
+    if isinstance(exc, ClientError):
+        return exc.response.get("Error", {}).get("Code") in TRANSIENT_CODES
+    # A dropped socket never reaches AWS, so it carries no error code.
+    return isinstance(exc, ConnectionError)
+
+
+_RETRY = dict(
+    retry=retry_if_exception(should_retry),
+    stop=stop_after_attempt(MAX_ATTEMPTS),
+    wait=wait_exponential(multiplier=0.25, max=8),
+    reraise=True,  # callers see the real ClientError, not tenacity.RetryError
+)
+
+
+@retry(**_RETRY)
+async def call_with_retry(model, messages):
+    return await model.ainvoke(messages)
+
+
+class StructuredOutputError(Exception):
+    """The model never produced output matching the schema, even after one repair."""
+
+
+async def parse_with_repair(model, messages: list, schema: type[BaseModel]):
+    """Call a `with_structured_output(..., include_raw=True)` model; repair once.
+
+    A repair costs one more full model call, so the budget is exactly one: a model that
+    cannot produce the schema on a second, error-aware attempt will not on a ninth.
+    """
+    result = await call_with_retry(model, messages)
+    if result["parsed"] is not None:
+        return result["parsed"]
+
+    raw = message_text(result.get("raw") or "")
+    repair = [
+        *messages,
+        HumanMessage(
+            f"Your previous reply did not parse as {schema.__name__} "
+            f"({result.get('parsing_error')}). Previous reply:\n{raw[:1000]}\n"
+            f"Reply again with only a valid {schema.__name__}."
+        ),
+    ]
+    result = await call_with_retry(model, repair)
+    if result["parsed"] is not None:
+        return result["parsed"]
+    raise StructuredOutputError(
+        f"could not parse {schema.__name__} after one repair: {result.get('parsing_error')}"
+    )
+
+
+def message_text(message) -> str:
+    """Flatten Bedrock's string-or-content-block message format to plain text."""
+    content = getattr(message, "content", message)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = [
+            block.get("text", "") if isinstance(block, dict) else str(block)
+            for block in content
+        ]
+        return "".join(parts).strip()
+    return str(content)
+
 
 
 @functools.lru_cache(maxsize=1)
@@ -36,6 +124,7 @@ def get_model(**kwargs) -> ChatBedrockConverse:
     )
 
 
+@retry(**_RETRY)
 def converse(
     user: str,
     *,
@@ -57,6 +146,7 @@ def converse(
     ).strip()
 
 
+@retry(**_RETRY)
 def embed_text(text: str) -> list[float]:
     """Titan v2 embedding, normalized so inner product == cosine similarity in FAISS."""
     body = json.dumps({"inputText": text, "dimensions": config.EMBED_DIM, "normalize": True})
