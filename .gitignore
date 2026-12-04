@@ -33,3 +33,6 @@ evals/results/
 !.vscode/settings.json
 .idea/
 .DS_Store
+
+# Local runtime state (SQLite DB, FAISS indexes)
+var/
