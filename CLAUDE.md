@@ -47,40 +47,47 @@ the contract.
 
 ```bash
 source .venv/bin/activate                      # Python 3.12 venv; deps in requirements.txt
-cp .env.example .env                           # then fill in AWS / Langfuse / OpenSearch keys
+cp .env.example .env                           # then fill in AWS / Langfuse keys
 
-python -m mcp_server.server                    # tool server on http://127.0.0.1:9877/mcp (keep running in its own terminal)
-python -m retrieval.ingest                     # build the index once (OpenSearch, or FAISS fallback when OPENSEARCH_COLLECTION is blank)
+python -m pytest                               # offline suite: fakes only, no network, no .env (26 tests after M1)
+python -m pytest tests/test_permission_filter.py -k playbook   # one file / one test
+python -m pytest -x                            # stop at first failure
 
-python -m pytest                               # offline suite: fakes only, no network, no keys
-python -m pytest tests/test_write_gate.py -k approval   # one file / one test
-python -m pytest -x -q                         # stop at first failure
+scripts/ingest.sh        # = python -m retrieval.ingest : build var/index/<collection>/ (≈3.5 min, Titan per chunk)
+scripts/run_server.sh    # = python -m mcp_server.server : tools on http://127.0.0.1:9877/mcp, keep it running
+python scripts/ask.py --list-tools                              # discover the 15 tools over MCP
+python scripts/ask.py "What is the remote equipment budget?" --caller E010   # M1 "done when": cited answer
+python -m evals.retrieval_check                # golden retrieval_expectations + single_turn_cases → evals/results/
 
-python -m evals.replay --session S1            # smoke test: 4 turns, 1 tool call — if this fails nothing else is worth debugging
+# Milestone 2+ (not yet built)
+python -m evals.replay --session S1            # smoke test: 4 turns, 1 tool call
 python -m evals.replay --session S2            # the 12-turn Maya session on one thread
-python -m evals.replay --session S6 --session S8   # the noise curve; the S6→S8 delta is the best single dev number
-python -m evals.score --run <run_id>           # fetch traces from Langfuse → deterministic checks → push scores
-python scripts/submit.py                       # run EVALUATION-INPUTS.yaml once, write trace ids into SUBMISSION.md
+python -m evals.score --run <run_id>           # Langfuse traces → deterministic checks → scores
+python scripts/submit.py                       # run EVALUATION-INPUTS.yaml once, fill SUBMISSION.md
 ```
 
-Module names above follow the agreed layout (next section). If a module moves, update this file and
-`README.md` in the same change; a stale path in a spec is read as a requirement.
+If a module moves, update this file and `README.md` in the same change; a stale path in a spec is
+read as a requirement.
 
 ## Layout and the boundaries that matter
 
 ```
-novaops/      shared kernel, exists exactly once: config + pinned clock, llm.py (the ONE model seam),
-              db.py (SQLite from data/novaops/database/{schema,seed}.sql, reseed(), audit_log),
-              identity.py (CallerContext, is_manager), schemas.py (typed contracts, Status enum)
-retrieval/    ingest preserving front matter; EvidenceRetriever protocol; OpenSearch + FAISS adapters;
-              audience filter; rerank
-mcp_server/   the tools. Imports novaops/ and retrieval/, never agent/
-agent/        one LangGraph graph: classify → scope → gather evidence → answer; policy.py (loadouts,
+novaops/      shared kernel, exists exactly once: config.py (paths, pinned clock, model ids), llm.py (the ONE
+              model seam: get_model / converse / embed_texts), db.py (SQLite from data/novaops/database, reseed(),
+              gap reads), identity.py (is_manager via manager_id, audiences_for), schemas.py (Status, CallerContext,
+              EvidenceCitation/Chunk; workflow contracts arrive with their milestones)
+retrieval/    documents.py (front matter + ## section chunks), store.py (FAISS per collection), filters.py
+              (allowed_collections), search.py (Retriever.retrieve: opens only allowed indexes), ingest.py (CLI)
+mcp_server/   app.py (FastMCP instance + lazy state, reset_state() test seam), tools_read.py, tools_write.py,
+              tools_search.py, server.py (python -m mcp_server.server). Imports novaops/ and retrieval/, never agent/
+agent/        [M2] one LangGraph graph: classify → scope → gather evidence → answer; policy.py (loadouts,
               WRITE_TOOLS, select_tools), write_gate.py, approvals.py, handoff.py (WebexPort), tracing.py
-workflows/    maya.py and webex.py are thin entry points over agent/; vendor/ and renewal/ import nothing from agent/
-evals/        replay, deterministic checks, judges, score → Langfuse. Committed; read as part of the submission
-tests/        offline, fakes.py only (fake model, fake tools, fake WebexPort, fake clock)
+workflows/    [M3+] maya.py and webex.py are thin entry points over agent/; vendor/ and renewal/ import nothing from agent/
+evals/        retrieval_check.py (M1); replay/checks/judges/score (M5). Committed; results/ is git-ignored
+tests/        offline only: conftest.py (`conn` fixture = seeded :memory: DB), fakes.py (FakeEmbedder), fixtures/documents/
+scripts/      ask.py (MCP → search_documents → llm.converse, cited), ingest.sh, run_server.sh
 data/novaops/ the dataset as shipped — never edit it; NOVAOPS_DATA_ROOT points here
+var/          git-ignored runtime state: novaops.sqlite, index/<collection>/{index.faiss,records.json}
 ```
 
 Rules that follow from the spec and are enforced by tests, not by convention:
