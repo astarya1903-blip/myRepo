@@ -1,0 +1,35 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local state: SQLite checkpoints, approval store, outbox, run databases
+*.sqlite
+*.sqlite3
+*.db
+
+# Local vector stores (OpenSearch is remote; FAISS fallback is local)
+*.faiss
+faiss_index*/
+chroma_db/
+
+# Run artefacts
+evals/results/
+*.log
+
+# IDE / OS
+.vscode/*
+!.vscode/settings.json
+.idea/
+.DS_Store

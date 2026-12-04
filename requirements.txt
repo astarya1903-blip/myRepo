@@ -1,0 +1,21 @@
+# Runtime
+boto3                     # Bedrock Converse + Titan embeddings
+python-dotenv             # .env loading
+pydantic>=2               # typed contracts: CallerContext, OnboardingChecklist, AccessDecision, handoff
+mcp>=1.2,<2               # FastMCP 1.x server + client (langchain-mcp-adapters does not support 2.x yet)
+langchain                 # chat-model interface, structured output
+langchain-aws             # ChatBedrockConverse
+langgraph                 # StateGraph, interrupt(), checkpointers
+langgraph-checkpoint-sqlite   # AsyncSqliteSaver — durable approval pause across a restart
+langchain-mcp-adapters    # MCP tools as LangChain tools
+langfuse>=4.10,<5         # tracing + scoring
+opensearch-py             # OpenSearch Serverless retrieval (Lesson 7 pattern)
+faiss-cpu                 # local vector-store fallback
+numpy
+tenacity                  # bounded retries around model calls
+jsonschema                # local validation of structured outputs (Vendor / Renewal schemas)
+pyyaml                    # EVALUATION-INPUTS.yaml
+
+# Dev / tests
+pytest
+pytest-asyncio
