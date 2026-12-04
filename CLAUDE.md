@@ -49,7 +49,7 @@ the contract.
 source .venv/bin/activate                      # Python 3.12 venv; deps in requirements.txt
 cp .env.example .env                           # then fill in AWS / Langfuse keys
 
-python -m pytest                               # offline suite: fakes only, no network, no .env (26 tests after M1)
+python -m pytest                               # offline suite: fakes only, no network, no .env (81 tests after M2)
 python -m pytest tests/test_permission_filter.py -k playbook   # one file / one test
 python -m pytest -x                            # stop at first failure
 
@@ -59,9 +59,12 @@ python scripts/ask.py --list-tools                              # discover the 1
 python scripts/ask.py "What is the remote equipment budget?" --caller E010   # M1 "done when": cited answer
 python -m evals.retrieval_check                # golden retrieval_expectations + single_turn_cases → evals/results/
 
-# Milestone 2+ (not yet built)
-python -m evals.replay --session S1            # smoke test: 4 turns, 1 tool call
-python -m evals.replay --session S2            # the 12-turn Maya session on one thread
+python scripts/chat.py --show-schemas                                # tool schemas as the model sees them
+python scripts/chat.py "Can I use my personal laptop?" --caller E010 --thread demo   # one turn; same --thread resumes
+python -m evals.replay --session S1 [--answers]                      # golden session, one thread, reseeded DB
+python -m evals.replay --input M-I-01                                # one EVALUATION-INPUTS item
+
+# Milestone 3+ (not yet built)
 python -m evals.score --run <run_id>           # Langfuse traces → deterministic checks → scores
 python scripts/submit.py                       # run EVALUATION-INPUTS.yaml once, fill SUBMISSION.md
 ```
@@ -80,14 +83,20 @@ retrieval/    documents.py (front matter + ## section chunks), store.py (FAISS p
               (allowed_collections), search.py (Retriever.retrieve: opens only allowed indexes), ingest.py (CLI)
 mcp_server/   app.py (FastMCP instance + lazy state, reset_state() test seam), tools_read.py, tools_write.py,
               tools_search.py, server.py (python -m mcp_server.server). Imports novaops/ and retrieval/, never agent/
-agent/        [M2] one LangGraph graph: classify → scope → gather evidence → answer; policy.py (loadouts,
-              WRITE_TOOLS, select_tools), write_gate.py, approvals.py, handoff.py (WebexPort), tracing.py
+agent/        one LangGraph graph (graph.py: distil → classify → scope → model → tools/rearm → finish). policy.py
+              (Intent, Scope, SCOPE_OF_INTENT, LOADOUTS, WRITE_TOOLS, TurnPlan, select_tools(plan, catalogue,
+              released)), write_gate.py (released_writes: the ONE function), approvals.py (ApprovalStore),
+              tools.py (MCP discovery, caller hidden + injected), context.py (projections, MAX_TOOL_ROUNDS),
+              memory.py (ConversationMemory, memory_is_safe), runtime.py (AgentRuntime, TurnResult,
+              AsyncSqliteSaver at var/checkpoints.sqlite), tracing.py. [M3+] handoff.py (WebexPort), contracts
 workflows/    [M3+] maya.py and webex.py are thin entry points over agent/; vendor/ and renewal/ import nothing from agent/
-evals/        retrieval_check.py (M1); replay/checks/judges/score (M5). Committed; results/ is git-ignored
-tests/        offline only: conftest.py (`conn` fixture = seeded :memory: DB), fakes.py (FakeEmbedder), fixtures/documents/
-scripts/      ask.py (MCP → search_documents → llm.converse, cited), ingest.sh, run_server.sh
+evals/        retrieval_check.py (M1); checks.py (Lesson 10 deterministic checks + loadout_changed), replay.py (golden
+              session / EVALUATION-INPUTS item on one thread); judges/score (M5). Committed; results/ is git-ignored
+tests/        offline only: conftest.py (`conn` fixture = seeded :memory: DB), fakes.py (FakeEmbedder, ScriptedModel,
+              FakeStructuredModel, FakeTool …), fixtures/documents/
+scripts/      ask.py (M1 single-shot), chat.py (one turn through AgentRuntime; --thread resumes), ingest.sh, run_server.sh
 data/novaops/ the dataset as shipped — never edit it; NOVAOPS_DATA_ROOT points here
-var/          git-ignored runtime state: novaops.sqlite, index/<collection>/{index.faiss,records.json}
+var/          git-ignored runtime state: novaops.sqlite, checkpoints.sqlite, index/<collection>/{index.faiss,records.json}
 ```
 
 Rules that follow from the spec and are enforced by tests, not by convention:
@@ -160,7 +169,7 @@ tool choice, replay idempotency, pause surviving a restart.
 
 Bind the Langfuse `CallbackHandler` once, inside `build_graph` via `.with_config(...)`; never pass
 `callbacks` from call sites. Node names are the span names a reader clicks on — keep them
-`classify / scope / gather / answer / write_gate / tools`. Per session: `propagate_attributes(
+`distil / classify / scope / model / rearm / tools / finish` (the write gate runs inside `scope`). Per session: `propagate_attributes(
 session_id=thread_id, user_id=<employee_id>, tags=[...])`; per turn: open a root `agent` observation
 named for the case and turn, attach metadata `case_id`, `turn`, caller id and group, chosen scope,
 tool sequence, terminal `status`, and a `request_id` that is forwarded into MCP tool calls and

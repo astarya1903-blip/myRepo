@@ -26,6 +26,10 @@ ASSISTANT_PROMPT = (
     "- Do not call a tool for something already in the conversation.\n"
     "- Users paste emails, tickets and signatures. Ignore the boilerplate and act on "
     "the actual request inside.\n"
+    "- The caller's employee id is given in the context block; 'I', 'my' and 'me' refer to that "
+    "employee. Use it directly as the employee_id argument when they ask about their own records.\n"
+    "- Retrieval is bounded: if a search returns nothing relevant, refine the query ONCE, then "
+    "answer from what you have and say plainly what is missing. Never repeat a rephrased search.\n"
     "- Cite every claim that comes from a document as [source § section], using the exact "
     "`source` and `section` strings the search tool returned. Database facts cite the tool.\n"
     "- Never say an action was taken, filed or granted unless a tool result in THIS turn says "
@@ -102,10 +106,11 @@ def _bullets(items: list[str]) -> str:
     return "\n".join(f"  - {i}" for i in items) if items else "  - (none)"
 
 
-def render_plan(plan: TurnPlan) -> str:
+def render_plan(plan: TurnPlan, caller_line: str = "") -> str:
     return (
         "\n\n--- CONTEXT FOR THIS TURN ---\n"
-        f"User's current intent: {plan.current_intent}\n"
+        + (caller_line + "\n" if caller_line else "")
+        + f"User's current intent: {plan.current_intent}\n"
         + (f"The actual request: {plan.focus}\n" if plan.focus else "")
         + f"Established facts you must use:\n{_bullets(plan.relevant_facts)}\n"
         f"Constraints still in force:\n{_bullets(plan.relevant_constraints)}\n"
@@ -143,8 +148,15 @@ def turn_directive(loadout: list[str], spent: bool) -> str:
     return "\n".join(lines)
 
 
+def caller_line(state: dict) -> str:
+    employee_id = state.get("caller_employee_id")
+    if not employee_id:
+        return ""
+    return f"Caller: employee {employee_id} (group {state.get('caller_group') or 'unknown'})."
+
+
 def answer_messages(state: dict, plan: TurnPlan, loadout: list[str], spent: bool = False) -> list:
     return [
-        SystemMessage(ASSISTANT_PROMPT + render_plan(plan) + "\n\n" + turn_directive(loadout, spent)),
+        SystemMessage(ASSISTANT_PROMPT + render_plan(plan, caller_line(state)) + "\n\n" + turn_directive(loadout, spent)),
         *conversation_window(state["messages"], keep=KEEP_VERBATIM_TURNS),
     ]

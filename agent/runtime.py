@@ -79,7 +79,7 @@ class AgentRuntime:
         self._saver_cm = AsyncSqliteSaver.from_conn_string(self.checkpoint_path)
         saver = await self._saver_cm.__aenter__()
         if self._approvals is None:
-            self._approval_conn = sqlite3.connect(str(config.DB_PATH))
+            self._approval_conn = sqlite3.connect(str(config.DB_PATH), check_same_thread=False)
             self._approval_conn.row_factory = sqlite3.Row
             self._approvals = SqliteApprovalStore(self._approval_conn)
         self.tools = self._tools if self._tools is not None else await load_tools(self._mcp_url)

@@ -132,7 +132,8 @@ def build_graph(
         return update
 
     # ---- scope: deterministic, no model call ---------------------------------------
-    def scope(state: AgentState, config: RunnableConfig) -> dict:
+    async def scope(state: AgentState, config: RunnableConfig) -> dict:
+        # async so it runs on the event-loop thread: the approval store's SQLite connection is not thread-safe
         plan = TurnPlan(**state["plan"])
         thread_id = config.get("configurable", {}).get("thread_id", "")
         released = released_writes(plan, caller_of(config), approvals, thread_id)
